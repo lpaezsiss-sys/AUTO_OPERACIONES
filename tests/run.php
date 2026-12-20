@@ -1607,5 +1607,151 @@ $uiFichaP2 = (string) file_get_contents($root . '/empresa.php');
 assert_true(strpos($uiFichaP2, 'data-tab="skus"') !== false && strpos($uiFichaP2, 'Equipos / SKU') !== false, 'Ficha tiene pestaña Equipos/SKU');
 assert_true(strpos($uiFichaP2, 'ficha-tabs') !== false, 'Ficha usa pestañas Resumen/SKU/Cotizaciones/Actividad');
 
+$inds = \Crm\Catalog::industrias();
+assert_true(in_array('Packing de frutas', $inds, true), 'Catálogo incluye Packing de frutas');
+assert_true(in_array('Envasado y embalaje', $inds, true), 'Catálogo conserva industria legacy');
+$origs = \Crm\Catalog::origenes();
+assert_true(in_array('prospeccion', $origs, true) && in_array('feria', $origs, true), 'Orígenes Tanda 1');
+assert_true(\Crm\Catalog::etiquetaOrigen('web') === 'Página web', 'Etiqueta origen página web');
+$catAllT1 = \Crm\Catalog::all();
+assert_true(isset($catAllT1['origen_etiquetas']['prospeccion']), 'Catálogo expone origen_etiquetas');
+assert_true(isset($catAllT1['industrias_comerciales']) && in_array('Viñas y bodegas', $catAllT1['industrias_comerciales'], true), 'industrias comerciales en all()');
+
+$sug = \Crm\Actividades::sugerenciasPostEnvio();
+assert_true(count($sug) === 3 && (int) $sug[0]['dias'] === 1 && (int) $sug[2]['dias'] === 7, 'Sugerencias 1/3/7 días');
+
+$altaP = \Crm\Empresas::altaProspecto(array(
+    'rut' => '78.123.456-7',
+    'razon_social' => 'Prospecto Rápido SpA',
+    'contacto_nombre' => 'Luis Soto',
+    'telefono' => '+56 9 8765 4321',
+    'email' => 'luis@prospecto.cl',
+    'canal' => 'whatsapp',
+    'origen' => 'feria',
+), $login);
+assert_true((int) $altaP['empresa']['id'] > 0, 'Alta rápida crea empresa');
+assert_true((string) $altaP['empresa']['estado'] === 'prospecto', 'Alta rápida nace como prospecto');
+assert_true((string) $altaP['empresa']['origen'] === 'feria', 'Alta rápida guarda origen');
+assert_true(is_array($altaP['contacto']) && (string) $altaP['contacto']['nombre'] === 'Luis Soto', 'Alta rápida crea contacto');
+$foundRut = \Crm\Empresas::porRut('781234567');
+assert_true($foundRut && (int) $foundRut['id'] === (int) $altaP['empresa']['id'], 'porRut encuentra el prospecto');
+
+$dupRut = false;
+try {
+    \Crm\Empresas::altaProspecto(array(
+        'rut' => '78.123.456-7',
+        'razon_social' => 'Otra razón',
+        'origen' => 'web',
+        'canal' => 'email',
+    ), $login);
+    assert_true(false, 'RUT duplicado en alta rápida debe fallar');
+} catch (\Crm\ApiException $e) {
+    $dupRut = $e->status === 409 && !empty($e->extra['existente']) && (int) $e->extra['empresa_id'] === (int) $altaP['empresa']['id'];
+}
+assert_true($dupRut, 'RUT duplicado abre ficha existente (409)');
+
+$_GET = array('origen' => 'feria', 'estado' => 'prospecto');
+$filOrigen = \Crm\Empresas::index();
+$hitFeria = false;
+foreach ($filOrigen['empresas'] as $rowF) {
+    if ((int) $rowF['id'] === (int) $altaP['empresa']['id']) {
+        $hitFeria = true;
+    }
+    assert_true((string) $rowF['origen'] === 'feria', 'Filtro origen feria');
+    assert_true((string) $rowF['estado'] === 'prospecto', 'Filtro estado prospecto');
+}
+assert_true($hitFeria, 'Filtro combinado incluye el prospecto de feria');
+$_GET = array('con_oportunidades_abiertas' => '1');
+$filOpp = \Crm\Empresas::index();
+foreach ($filOpp['empresas'] as $rowO) {
+    assert_true((int) $rowO['id'] !== (int) $altaP['empresa']['id'], 'Prospecto sin opp no aparece en abiertas');
+}
+$_GET = array('sin_proximo_seguimiento' => '1');
+$filSeg = \Crm\Empresas::index();
+$hitSinSeg = false;
+foreach ($filSeg['empresas'] as $rowS) {
+    if ((int) $rowS['id'] === (int) $altaP['empresa']['id']) {
+        $hitSinSeg = true;
+    }
+}
+assert_true($hitSinSeg, 'Empresa sin actividad entra en sin próximo seguimiento');
+$_GET = array();
+
+$cotBorr = \Crm\Cotizaciones::store(array(
+    'empresa_id' => $empId,
+    'contacto_id' => (int) $cto['contacto']['id'],
+    'oportunidad_id' => (int) $opp['oportunidad']['id'],
+    'estado' => 'borrador',
+    'items' => array(array('producto_id' => (int) $prod['id'], 'cantidad' => 1)),
+), $login);
+assert_true(empty($cotBorr['pedir_seguimiento']), 'Borrador no pide seguimiento');
+$cotEnv = \Crm\Cotizaciones::update((int) $cotBorr['cotizacion']['id'], array(
+    'empresa_id' => $empId,
+    'contacto_id' => (int) $cto['contacto']['id'],
+    'oportunidad_id' => (int) $opp['oportunidad']['id'],
+    'estado' => 'enviada',
+    'items' => array(array('producto_id' => (int) $prod['id'], 'cantidad' => 1)),
+), $login);
+assert_true(!empty($cotEnv['pedir_seguimiento']), 'Transición a enviada pide seguimiento');
+assert_true(count($cotEnv['sugerencias_seguimiento']) === 3, 'Sugerencias adjuntas al enviar');
+$cotReenv = \Crm\Cotizaciones::update((int) $cotBorr['cotizacion']['id'], array(
+    'empresa_id' => $empId,
+    'contacto_id' => (int) $cto['contacto']['id'],
+    'oportunidad_id' => (int) $opp['oportunidad']['id'],
+    'estado' => 'enviada',
+    'items' => array(array('producto_id' => (int) $prod['id'], 'cantidad' => 1)),
+), $login);
+assert_true(empty($cotReenv['pedir_seguimiento']), 'Reabrir enviada no vuelve a pedir seguimiento');
+
+$actSeg = \Crm\Actividades::store(array(
+    'empresa_id' => $empId,
+    'contacto_id' => (int) $cto['contacto']['id'],
+    'oportunidad_id' => (int) $opp['oportunidad']['id'],
+    'cotizacion_id' => (int) $cotBorr['cotizacion']['id'],
+    'tipo' => 'llamada',
+    'canal' => 'telefono',
+    'titulo' => 'Primer seguimiento',
+    'proximo_paso' => 'Llamar',
+    'fecha_programada' => date('Y-m-d H:i:s', strtotime('+1 day')),
+    'estado' => 'pendiente',
+), $login);
+assert_true((int) $actSeg['actividad']['cotizacion_id'] === (int) $cotBorr['cotizacion']['id'], 'Seguimiento ligado a cotización');
+assert_true(\Crm\Actividades::hayPendienteCotizacion((int) $cotBorr['cotizacion']['id']), 'Hay pendiente por cotización');
+$dupAct = false;
+try {
+    \Crm\Actividades::store(array(
+        'empresa_id' => $empId,
+        'cotizacion_id' => (int) $cotBorr['cotizacion']['id'],
+        'tipo' => 'whatsapp',
+        'canal' => 'whatsapp',
+        'titulo' => 'Duplicado',
+        'fecha_programada' => date('Y-m-d H:i:s', strtotime('+3 day')),
+        'estado' => 'pendiente',
+    ), $login);
+} catch (\Crm\ApiException $e) {
+    $dupAct = $e->status === 409 && !empty($e->extra['existente']);
+}
+assert_true($dupAct, 'No duplica seguimiento pendiente de la misma cotización');
+
+$_GET = array('cotizacion_id' => (int) $cotBorr['cotizacion']['id'], 'estado' => 'pendiente');
+$filAct = \Crm\Actividades::index();
+assert_true(count($filAct['actividades']) >= 1, 'Filtro actividades por cotizacion_id');
+$_GET = array();
+
+$uiEmpT1 = (string) file_get_contents($root . '/empresas.php');
+assert_true(strpos($uiEmpT1, 'formProspecto') !== false && strpos($uiEmpT1, 'Alta rápida') !== false, 'UI alta rápida de prospecto');
+assert_true(strpos($uiEmpT1, 'con_oportunidades_abiertas') !== false && strpos($uiEmpT1, 'sin_proximo_seguimiento') !== false, 'UI filtros comerciales');
+assert_true(strpos($uiEmpT1, 'sin_actividad_dias') !== false, 'UI filtro sin actividad reciente');
+$uiFichaT1 = (string) file_get_contents($root . '/empresa.php');
+assert_true(strpos($uiFichaT1, 'Programar seguimiento') !== false, 'Ficha empresa tiene Programar seguimiento');
+$uiOppT1 = (string) file_get_contents($root . '/oportunidades.php');
+assert_true(strpos($uiOppT1, 'Programar seguimiento') !== false, 'Drawer tiene Programar seguimiento');
+$uiCotT1 = (string) file_get_contents($root . '/cotizacion.php');
+assert_true(strpos($uiCotT1, 'Programar seguimiento') !== false && strpos($uiCotT1, 'pedir_seguimiento') !== false, 'Cotización pide y programa seguimiento');
+$uiLayT1 = (string) file_get_contents($root . '/includes/layout.php');
+assert_true(strpos($uiLayT1, 'modalSeguimiento') !== false, 'Modal compartido de seguimiento');
+$jsT1 = (string) file_get_contents($root . '/assets/js/app.js');
+assert_true(strpos($jsT1, 'crmAbrirSeguimiento') !== false, 'JS comparte crmAbrirSeguimiento');
+
 echo "\n$passed passed, $failed failed\n";
 exit($failed > 0 ? 1 : 0);

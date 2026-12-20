@@ -155,9 +155,19 @@ function openDrawer(id) {
       : '<div class="small text-secondary">Sin seguimiento pendiente.</div>';
     html += '</div>';
     html += '<a class="btn w-100 mb-2" style="background:#fec001;color:#05294B;font-weight:700" href="'+cotHref+'">Crear cotización</a>';
+    html += '<button class="btn btn-outline-primary w-100 mb-2 btn-programar-seg" type="button" id="btnProgramarSeg">Programar seguimiento</button>';
     html += '<button class="btn btn-outline-primary w-100" type="button" id="btnGuardarNotas">Guardar notas</button>';
     document.getElementById("drawerTitle").textContent = o.titulo || "Oportunidad";
     document.getElementById("drawerBody").innerHTML = html;
+    document.getElementById("btnProgramarSeg").addEventListener("click", function () {
+      crmAbrirSeguimiento({
+        empresa_id: o.empresa_id,
+        contacto_id: o.contacto_id || "",
+        oportunidad_id: o.id,
+        titulo: "Seguimiento " + (o.titulo || o.codigo || ""),
+        onDone: function () { load(); openDrawer(o.id); }
+      });
+    });
     document.getElementById("btnGuardarNotas").addEventListener("click", function () {
       crmApi("api/oportunidades.php?id="+o.id, { method: "PUT", body: bodyOpp(o, { notas: document.getElementById("drawerNotas").value }) })
         .then(function () { crmToast("Notas guardadas"); load(); })

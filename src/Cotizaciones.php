@@ -207,15 +207,18 @@ final class Cotizaciones
         }
         $listaPrecioIdSql = $listaPrecioId > 0 ? $listaPrecioId : null;
 
+        $estadoPrevio = '';
         $pdo->beginTransaction();
         try {
             $vendedorId = Comisiones::resolverVendedorId($pdo, $body, $ejecutivoId);
             if ($id > 0) {
-                $exists = $pdo->prepare('SELECT id FROM crm_cotizaciones WHERE id = ? LIMIT 1');
+                $exists = $pdo->prepare('SELECT id, estado FROM crm_cotizaciones WHERE id = ? LIMIT 1');
                 $exists->execute(array($id));
-                if (!$exists->fetchColumn()) {
+                $prev = $exists->fetch(PDO::FETCH_ASSOC);
+                if (!$prev) {
                     Http::fail('Cotización no encontrada', 404);
                 }
+                $estadoPrevio = (string) $prev['estado'];
             } else {
                 $folio = Codes::next('crm_cotizaciones', 'folio', 'COT');
                 $ins = $pdo->prepare(
@@ -326,7 +329,12 @@ final class Cotizaciones
             throw $e;
         }
 
-        return self::show($id);
+        $out = self::show($id);
+        $transicionEnviada = ($estado === 'enviada' && $estadoPrevio !== 'enviada');
+        $pedir = $transicionEnviada && !Actividades::hayPendienteCotizacion($id);
+        $out['pedir_seguimiento'] = $pedir;
+        $out['sugerencias_seguimiento'] = $pedir ? Actividades::sugerenciasPostEnvio() : array();
+        return $out;
     }
 
     /**

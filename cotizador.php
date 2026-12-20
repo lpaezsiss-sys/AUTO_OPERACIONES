@@ -563,6 +563,17 @@ crm_layout_start('Cotizador', 'cotizador', $user);
         badge.classList.add("badge-folio-ok");
         items = [];
         render();
+        if (pack.d.pedir_seguimiento && window.crmAbrirSeguimiento) {
+          crmAbrirSeguimiento({
+            empresa_id: pack.d.empresa_id,
+            contacto_id: pack.d.contacto_id,
+            oportunidad_id: pack.d.oportunidad_id,
+            cotizacion_id: pack.d.id,
+            sugerencias: pack.d.sugerencias_seguimiento || [],
+            titulo: "Seguimiento " + (pack.d.folio || ""),
+            descripcion: "Cotización enviada. Confirmar recepción y próximos pasos."
+          });
+        }
       }).catch(function (e) { crmToast(e.message, true); });
     });
   });

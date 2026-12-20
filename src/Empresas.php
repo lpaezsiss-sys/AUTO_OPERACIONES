@@ -15,11 +15,26 @@ final class Empresas
     {
         $q = crm_str(isset($_GET['q']) ? $_GET['q'] : '', 120);
         $estado = crm_str(isset($_GET['estado']) ? $_GET['estado'] : '', 20);
-        $sql = 'SELECT e.*, u.nombre AS ejecutivo_nombre
+        $origen = crm_str(isset($_GET['origen']) ? $_GET['origen'] : '', 40);
+        $industria = crm_str(isset($_GET['industria']) ? $_GET['industria'] : '', 80);
+        $region = crm_str(isset($_GET['region']) ? $_GET['region'] : '', 80);
+        $ejecutivoId = crm_int(isset($_GET['ejecutivo_id']) ? $_GET['ejecutivo_id'] : 0, 0);
+        $conOpp = crm_int(isset($_GET['con_oportunidades_abiertas']) ? $_GET['con_oportunidades_abiertas'] : 0, 0);
+        $sinSeg = crm_int(isset($_GET['sin_proximo_seguimiento']) ? $_GET['sin_proximo_seguimiento'] : 0, 0);
+        $sinActDias = crm_int(isset($_GET['sin_actividad_dias']) ? $_GET['sin_actividad_dias'] : 0, 0);
+        $hoy = date('Y-m-d 00:00:00');
+
+        $sql = 'SELECT e.*, u.nombre AS ejecutivo_nombre,
+                       (SELECT MIN(a.fecha_programada)
+                          FROM crm_actividades a
+                         WHERE a.empresa_id = e.id
+                           AND a.estado = \'pendiente\'
+                           AND a.fecha_programada IS NOT NULL
+                           AND a.fecha_programada >= ?) AS proxima_seguimiento
                 FROM crm_empresas e
                 LEFT JOIN crm_usuarios u ON u.id = e.ejecutivo_id
                 WHERE 1=1';
-        $params = array();
+        $params = array($hoy);
         if ($q !== '') {
             $sql .= ' AND (e.razon_social LIKE ? OR e.nombre_fantasia LIKE ? OR e.rut LIKE ? OR e.email LIKE ?)';
             $like = '%' . $q . '%';
@@ -32,6 +47,51 @@ final class Empresas
             $sql .= ' AND e.estado = ?';
             $params[] = $estado;
         }
+        if ($origen !== '') {
+            $sql .= ' AND e.origen = ?';
+            $params[] = $origen;
+        }
+        if ($industria !== '') {
+            $sql .= ' AND e.industria = ?';
+            $params[] = $industria;
+        }
+        if ($region !== '') {
+            $sql .= ' AND e.region = ?';
+            $params[] = $region;
+        }
+        if ($ejecutivoId > 0) {
+            $sql .= ' AND e.ejecutivo_id = ?';
+            $params[] = $ejecutivoId;
+        }
+        if ($conOpp === 1) {
+            $sql .= ' AND EXISTS (
+                SELECT 1 FROM crm_oportunidades o
+                 WHERE o.empresa_id = e.id
+                   AND o.etapa NOT IN (\'ganada\', \'perdida\')
+            )';
+        }
+        if ($sinSeg === 1) {
+            $sql .= ' AND NOT EXISTS (
+                SELECT 1 FROM crm_actividades a
+                 WHERE a.empresa_id = e.id
+                   AND a.estado = \'pendiente\'
+                   AND a.fecha_programada IS NOT NULL
+                   AND a.fecha_programada >= ?
+            )';
+            $params[] = $hoy;
+        }
+        if ($sinActDias > 0) {
+            if ($sinActDias > 365) {
+                $sinActDias = 365;
+            }
+            $corte = date('Y-m-d H:i:s', strtotime('-' . $sinActDias . ' days'));
+            $sql .= ' AND NOT EXISTS (
+                SELECT 1 FROM crm_actividades a
+                 WHERE a.empresa_id = e.id
+                   AND COALESCE(a.fecha_completada, a.fecha_programada, a.creado_en, a.created_at) >= ?
+            )';
+            $params[] = $corte;
+        }
         $sql .= ' ORDER BY e.razon_social ASC';
         $limit = crm_int(isset($_GET['limit']) ? $_GET['limit'] : 0, 0);
         if ($limit > 0) {
@@ -42,7 +102,112 @@ final class Empresas
         }
         $stmt = crm_pdo()->prepare($sql);
         $stmt->execute($params);
-        return array('empresas' => $stmt->fetchAll(PDO::FETCH_ASSOC));
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        return array('empresas' => is_array($rows) ? $rows : array());
+    }
+
+    /**
+     * @param string $rut
+     * @return array|null
+     */
+    public static function porRut($rut)
+    {
+        $n = Rut::normalize($rut);
+        if ($n === '') {
+            return null;
+        }
+        $fmt = Rut::isValid($n) ? Rut::format($n) : $n;
+        $stmt = crm_pdo()->prepare(
+            'SELECT * FROM crm_empresas
+             WHERE rut = ?
+                OR REPLACE(REPLACE(REPLACE(UPPER(rut), \'.\', \'\'), \'-\', \'\'), \' \', \'\') = ?
+             LIMIT 1'
+        );
+        $stmt->execute(array($fmt, $n));
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        return $row ? $row : null;
+    }
+
+    /**
+     * Alta mínima de prospecto (empresa + contacto opcional).
+     *
+     * @param array $body
+     * @param array $user
+     * @return array
+     */
+    public static function altaProspecto(array $body, array $user)
+    {
+        $rut = Rut::requireValid(isset($body['rut']) ? (string) $body['rut'] : '');
+        $existente = self::porRut($rut);
+        if ($existente) {
+            Http::fail('Ya existe una empresa con este RUT', 409, array(
+                'existente' => true,
+                'empresa_id' => (int) $existente['id'],
+                'empresa' => $existente,
+            ));
+        }
+
+        $razon = crm_str(isset($body['razon_social']) ? $body['razon_social'] : '', 220);
+        if ($razon === '') {
+            Http::fail('La razón social es obligatoria');
+        }
+        $origen = isset($body['origen']) ? (string) $body['origen'] : 'prospeccion';
+        if (trim($origen) === '') {
+            $origen = 'prospeccion';
+        }
+        $origen = Catalog::inList($origen, Catalog::origenes(), 'origen');
+        $canal = isset($body['canal']) ? (string) $body['canal'] : 'telefono';
+        if (trim($canal) === '') {
+            $canal = 'telefono';
+        }
+        $canal = Catalog::inList($canal, Catalog::canales(), 'canal');
+        $telefono = crm_str(isset($body['telefono']) ? $body['telefono'] : '', 40);
+        $whatsapp = crm_str(isset($body['whatsapp']) ? $body['whatsapp'] : '', 40);
+        if ($whatsapp === '' && $canal === 'whatsapp' && $telefono !== '') {
+            $whatsapp = $telefono;
+        }
+        $email = crm_str(isset($body['email']) ? $body['email'] : '', 190);
+        $contactoNombre = crm_str(isset($body['contacto_nombre']) ? $body['contacto_nombre'] : (isset($body['nombre']) ? $body['nombre'] : ''), 120);
+        $industria = crm_str(isset($body['industria']) ? $body['industria'] : '', 80);
+
+        $pdo = crm_pdo();
+        $pdo->beginTransaction();
+        try {
+            $emp = self::store(array(
+                'rut' => $rut,
+                'razon_social' => $razon,
+                'telefono' => $telefono !== '' ? $telefono : ($whatsapp !== '' ? $whatsapp : null),
+                'email' => $email !== '' ? $email : null,
+                'origen' => $origen,
+                'industria' => $industria !== '' ? $industria : null,
+                'estado' => 'prospecto',
+                'ejecutivo_id' => isset($body['ejecutivo_id']) ? $body['ejecutivo_id'] : $user['id'],
+            ), $user);
+            $empresaId = (int) $emp['empresa']['id'];
+            $contacto = null;
+            if ($contactoNombre !== '') {
+                $cto = Contactos::store(array(
+                    'empresa_id' => $empresaId,
+                    'nombre' => $contactoNombre,
+                    'email' => $email,
+                    'telefono' => $telefono,
+                    'whatsapp' => $whatsapp,
+                    'canal_preferido' => $canal,
+                    'es_principal' => 1,
+                ));
+                $contacto = isset($cto['contacto']) ? $cto['contacto'] : $cto;
+            }
+            $pdo->commit();
+        } catch (\Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $e;
+        }
+
+        $out = self::show($empresaId);
+        $out['contacto'] = $contacto;
+        return $out;
     }
 
     /**
@@ -89,6 +254,7 @@ final class Empresas
     public static function store(array $body, array $user)
     {
         $data = self::validate($body, $user, true);
+        self::exigirRutLibre($data['rut'], 0);
         $pdo = crm_pdo();
         $stmt = $pdo->prepare(
             'INSERT INTO crm_empresas (rut, razon_social, nombre_fantasia, giro, industria, region, comuna, direccion, telefono, email, sitio_web, origen, ejecutivo_id, lista_precio_id, estado, notas, updated_at)
@@ -128,6 +294,7 @@ final class Empresas
         $pdo = crm_pdo();
         Codes::requireEmpresa($pdo, $id);
         $data = self::validate($body, $user, false);
+        self::exigirRutLibre($data['rut'], (int) $id);
         $stmt = $pdo->prepare(
             'UPDATE crm_empresas SET rut=?, razon_social=?, nombre_fantasia=?, giro=?, industria=?, region=?, comuna=?, direccion=?, telefono=?, email=?, sitio_web=?, origen=?, ejecutivo_id=?, lista_precio_id=?, estado=?, notas=?, updated_at=?
              WHERE id=?'
@@ -220,5 +387,22 @@ final class Empresas
             'estado' => $estado,
             'notas' => crm_str(isset($body['notas']) ? $body['notas'] : '', 4000) ?: null,
         );
+    }
+
+    /**
+     * @param string $rut
+     * @param int $exceptId
+     * @return void
+     */
+    private static function exigirRutLibre($rut, $exceptId)
+    {
+        $exist = self::porRut($rut);
+        if ($exist && (int) $exist['id'] !== (int) $exceptId) {
+            Http::fail('Ya existe una empresa con este RUT', 409, array(
+                'existente' => true,
+                'empresa_id' => (int) $exist['id'],
+                'empresa' => $exist,
+            ));
+        }
     }
 }
