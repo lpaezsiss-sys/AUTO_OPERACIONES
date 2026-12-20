@@ -252,6 +252,7 @@ function crm_guardar_cotizacion(array $user)
         crm_cotizador_json(\Crm\Http::payloadFail($msg), $code);
     }
 
+    $pedir = ($estado === 'enviada' && !\Crm\Actividades::hayPendienteCotizacion($cotizacionId));
     crm_cotizador_json(array(
         'ok' => true,
         'id' => $cotizacionId,
@@ -261,5 +262,10 @@ function crm_guardar_cotizacion(array $user)
         'iva' => $iva,
         'total' => $total,
         'iva_pct' => $ivaPct,
+        'empresa_id' => $empresaId,
+        'contacto_id' => $contactoId,
+        'oportunidad_id' => $oportunidadId,
+        'pedir_seguimiento' => $pedir,
+        'sugerencias_seguimiento' => $pedir ? \Crm\Actividades::sugerenciasPostEnvio() : array(),
     ));
 }

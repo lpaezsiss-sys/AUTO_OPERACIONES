@@ -275,6 +275,12 @@ body {
   font-weight: 600;
 }
 
+.btn-programar-seg {
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
 .act-card.vencida {
   border-left: 3px solid #b02a37;
 }

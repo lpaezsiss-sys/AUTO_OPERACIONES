@@ -69,6 +69,22 @@ final class Actividades
             $params[] = $vendedorId;
         }
 
+        $empresaId = crm_int(isset($filtros['empresa_id']) ? $filtros['empresa_id'] : 0, 0);
+        if ($empresaId > 0) {
+            $sql .= ' AND a.empresa_id = ?';
+            $params[] = $empresaId;
+        }
+        $oportunidadId = crm_int(isset($filtros['oportunidad_id']) ? $filtros['oportunidad_id'] : 0, 0);
+        if ($oportunidadId > 0) {
+            $sql .= ' AND a.oportunidad_id = ?';
+            $params[] = $oportunidadId;
+        }
+        $cotizacionId = crm_int(isset($filtros['cotizacion_id']) ? $filtros['cotizacion_id'] : 0, 0);
+        if ($cotizacionId > 0) {
+            $sql .= ' AND a.cotizacion_id = ?';
+            $params[] = $cotizacionId;
+        }
+
         $desde = crm_str(isset($filtros['desde']) ? $filtros['desde'] : '', 19);
         $hasta = crm_str(isset($filtros['hasta']) ? $filtros['hasta'] : '', 19);
         if ($desde !== '') {
@@ -126,6 +142,15 @@ final class Actividades
     public static function store(array $body, array $user)
     {
         $data = self::validate($body, $user);
+        if ($data['cotizacion_id'] && $data['estado'] === 'pendiente') {
+            $pend = self::pendientePorCotizacion((int) $data['cotizacion_id']);
+            if ($pend) {
+                Http::fail('Ya hay un seguimiento pendiente para esta cotización', 409, array(
+                    'existente' => true,
+                    'actividad' => $pend,
+                ));
+            }
+        }
         $pdo = crm_pdo();
         $now = crm_now();
         $stmt = $pdo->prepare(
@@ -254,6 +279,9 @@ final class Actividades
     private static function validate(array $body, array $user)
     {
         $titulo = crm_str(isset($body['titulo']) ? $body['titulo'] : '', 220);
+        if ($titulo === '' && isset($body['proximo_paso'])) {
+            $titulo = crm_str($body['proximo_paso'], 220);
+        }
         if ($titulo === '') {
             Http::fail('El título de la actividad es obligatorio');
         }
@@ -431,6 +459,69 @@ final class Actividades
                     $out['programadas']++;
                 }
             }
+        }
+        return $out;
+    }
+
+    /**
+     * @param int $cotizacionId
+     * @return array|null
+     */
+    public static function pendientePorCotizacion($cotizacionId)
+    {
+        $cotizacionId = (int) $cotizacionId;
+        if ($cotizacionId <= 0) {
+            return null;
+        }
+        $stmt = crm_pdo()->prepare(
+            'SELECT a.*, e.razon_social, u.nombre AS usuario_nombre,
+                    v.nombre_completo AS vendedor_nombre, q.folio AS cotizacion_folio,
+                    o.codigo AS oportunidad_codigo
+             FROM crm_actividades a
+             LEFT JOIN crm_empresas e ON e.id = a.empresa_id
+             LEFT JOIN crm_usuarios u ON u.id = a.usuario_id
+             LEFT JOIN crm_vendedores v ON v.id = a.vendedor_id
+             LEFT JOIN crm_cotizaciones q ON q.id = a.cotizacion_id
+             LEFT JOIN crm_oportunidades o ON o.id = a.oportunidad_id
+             WHERE a.cotizacion_id = ? AND a.estado = \'pendiente\'
+             ORDER BY COALESCE(a.fecha_programada, a.creado_en, a.created_at) ASC
+             LIMIT 1'
+        );
+        $stmt->execute(array($cotizacionId));
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        return $row ? self::hidratar($row) : null;
+    }
+
+    /**
+     * @param int $cotizacionId
+     * @return bool
+     */
+    public static function hayPendienteCotizacion($cotizacionId)
+    {
+        return self::pendientePorCotizacion($cotizacionId) !== null;
+    }
+
+    /**
+     * Fechas sugeridas tras enviar una cotización (1 / 3 / 7 días).
+     *
+     * @return array
+     */
+    public static function sugerenciasPostEnvio()
+    {
+        $base = strtotime(date('Y-m-d 09:00:00'));
+        $etiquetas = array(
+            1 => 'Primer seguimiento (1 día)',
+            3 => 'Segundo seguimiento (3 días)',
+            7 => 'Tercer seguimiento (7 días)',
+        );
+        $out = array();
+        foreach (array(1, 3, 7) as $dias) {
+            $ts = $base + ($dias * 86400);
+            $out[] = array(
+                'dias' => $dias,
+                'etiqueta' => $etiquetas[$dias],
+                'fecha_programada' => date('Y-m-d H:i:s', $ts),
+            );
         }
         return $out;
     }

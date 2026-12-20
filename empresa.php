@@ -17,6 +17,7 @@ crm_layout_start('Ficha empresa', 'empresas', $user);
     <a href="empresas.php" class="text-decoration-none">← Empresas</a>
     <div class="d-flex gap-2 flex-wrap">
         <a class="btn btn-sm" style="background:#fec001;color:#05294B;font-weight:700" id="btnCotizar" href="cotizador.php">Cotizar</a>
+        <button class="btn btn-sm btn-outline-primary btn-programar-seg" type="button" id="btnProgramarSeg">Programar seguimiento</button>
         <a class="btn btn-sm btn-outline-success" id="btnWhatsapp" target="_blank" rel="noopener" hidden>WhatsApp</a>
         <button class="btn btn-sm btn-outline-primary" type="button" id="btnEditar">Editar</button>
         <button class="btn btn-sm btn-outline-secondary" type="button" id="btnEliminar">Eliminar</button>
@@ -153,12 +154,25 @@ Promise.all([loadFicha(), crmApi("api/catalogos.php"), crmApi("api/listas_precio
   var c = arr[1] || {};
   fillSelect("selIndustria", c.industrias, "Seleccione");
   fillSelect("selRegion", c.regiones, "Seleccione");
-  fillSelect("selOrigen", c.origenes);
+  if (window.crmFillOrigen) window.crmFillOrigen("selOrigen", c.origenes, c.origen_etiquetas);
+  else fillSelect("selOrigen", c.origenes);
   var sel = document.getElementById("selListaPrecio");
   sel.innerHTML = '<option value="">(predeterminada del sistema)</option>' + ((arr[2] && arr[2].listas) || []).map(function (l) {
     var tag = Number(l.es_default) === 1 ? " · default" : "";
     return '<option value="'+l.id+'">'+l.nombre+' ('+(Number(l.porcentaje_ajuste)>0?'+':'')+Number(l.porcentaje_ajuste).toFixed(2)+'%)'+tag+'</option>';
   }).join("");
+});
+document.getElementById("btnProgramarSeg").addEventListener("click", function () {
+  if (!fichaData || !fichaData.empresa) return;
+  var principal = (fichaData.contactos || []).filter(function (c) { return Number(c.es_principal) === 1; })[0] || (fichaData.contactos || [])[0];
+  var opp = (fichaData.oportunidades || []).filter(function (o) { return o.etapa !== "ganada" && o.etapa !== "perdida"; })[0];
+  crmAbrirSeguimiento({
+    empresa_id: fichaData.empresa.id,
+    contacto_id: principal ? principal.id : "",
+    oportunidad_id: opp ? opp.id : "",
+    titulo: "Seguimiento " + (fichaData.empresa.razon_social || ""),
+    onDone: function () { loadFicha(); }
+  });
 });
 document.getElementById("btnEditar").addEventListener("click", function () {
   if (!fichaData) return;

@@ -34,7 +34,27 @@ final class Catalog
     /**
      * @return string[]
      */
-    public static function industrias()
+    public static function industriasComerciales()
+    {
+        return array(
+            'Packing de frutas',
+            'Viñas y bodegas',
+            'Bebidas gaseosas',
+            'Vinos y licores',
+            'Agroindustrias',
+            'Jugos y bebidas',
+            'Alimentos y conservas',
+            'Industria manufacturera',
+            'Otros sectores',
+        );
+    }
+
+    /**
+     * Valores ya usados en fichas; se conservan para no reetiquetar datos.
+     *
+     * @return string[]
+     */
+    public static function industriasLegacy()
     {
         return array(
             'Alimentos',
@@ -53,9 +73,66 @@ final class Catalog
     /**
      * @return string[]
      */
+    public static function industrias()
+    {
+        $out = self::industriasComerciales();
+        foreach (self::industriasLegacy() as $legacy) {
+            if (!in_array($legacy, $out, true)) {
+                $out[] = $legacy;
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * @return string[]
+     */
     public static function origenes()
     {
-        return array('web', 'whatsapp', 'telefono', 'email', 'linkedin', 'feria', 'visita', 'referido');
+        return array(
+            'feria',
+            'whatsapp',
+            'linkedin',
+            'referido',
+            'web',
+            'prospeccion',
+            'llamada',
+            'telefono',
+            'email',
+            'visita',
+            'otro',
+        );
+    }
+
+    /**
+     * @return array
+     */
+    public static function origenEtiquetas()
+    {
+        return array(
+            'feria' => 'Feria',
+            'whatsapp' => 'WhatsApp',
+            'linkedin' => 'LinkedIn',
+            'referido' => 'Referido',
+            'web' => 'Página web',
+            'prospeccion' => 'Prospección directa',
+            'llamada' => 'Llamada',
+            'telefono' => 'Teléfono',
+            'email' => 'Email',
+            'visita' => 'Visita',
+            'otro' => 'Otro',
+        );
+    }
+
+    /**
+     * @param string $origen
+     * @return string
+     */
+    public static function etiquetaOrigen($origen)
+    {
+        $k = crm_lower(trim((string) $origen));
+        $map = self::origenEtiquetas();
+        return isset($map[$k]) ? $map[$k] : (string) $origen;
     }
 
     /**
@@ -167,7 +244,9 @@ final class Catalog
         return array(
             'regiones' => self::regiones(),
             'industrias' => self::industrias(),
+            'industrias_comerciales' => self::industriasComerciales(),
             'origenes' => self::origenes(),
+            'origen_etiquetas' => self::origenEtiquetas(),
             'canales' => self::canales(),
             'etapas' => self::etapas(),
             'etapa_etiquetas' => self::etapasEtiquetas(),

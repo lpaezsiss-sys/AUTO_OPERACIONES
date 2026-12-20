@@ -28,6 +28,10 @@
     if (!res.ok || data.ok === false || data.success === false) {
       var err = new Error(data.error || "Error de API");
       err.status = res.status;
+      err.data = data;
+      if (data && data.empresa_id) {
+        err.empresa_id = data.empresa_id;
+      }
       throw err;
     }
     return data;
@@ -278,6 +282,197 @@
     });
     return data;
   };
+
+  window.crmFillSelect = function (id, arr, first) {
+    var el = document.getElementById(id);
+    if (!el) return;
+    el.innerHTML = (first ? '<option value="">' + first + "</option>" : "") + (arr || []).map(function (v) {
+      return '<option value="' + crmEsc(v) + '">' + crmEsc(v) + "</option>";
+    }).join("");
+  };
+
+  window.crmFillOrigen = function (id, origenes, etiquetas, first) {
+    var el = document.getElementById(id);
+    if (!el) return;
+    etiquetas = etiquetas || {};
+    el.innerHTML = (first ? '<option value="">' + first + "</option>" : "") + (origenes || []).map(function (v) {
+      return '<option value="' + crmEsc(v) + '">' + crmEsc(etiquetas[v] || v) + "</option>";
+    }).join("");
+  };
+
+  window.crmToDatetimeLocal = function (value) {
+    if (!value) return "";
+    var s = String(value).replace(" ", "T");
+    if (s.length >= 16) return s.slice(0, 16);
+    return s;
+  };
+
+  var segState = { onDone: null, onSkip: null, catalog: null, bloquear: false };
+
+  function segEnsureCatalog(cb) {
+    if (segState.catalog) {
+      cb(segState.catalog);
+      return;
+    }
+    crmApi("api/catalogos.php").then(function (c) {
+      segState.catalog = c || {};
+      cb(segState.catalog);
+    }).catch(function (e) { crmToast(e.message, true); });
+  }
+
+  function segFillCatalog(cat) {
+    var tipos = cat.actividad_tipos || ["llamada", "whatsapp", "correo", "visita", "tarea"];
+    var canales = cat.canales || ["telefono", "whatsapp", "email", "visita"];
+    var tipoEl = document.getElementById("segTipo");
+    var canalEl = document.getElementById("segCanal");
+    if (tipoEl) {
+      tipoEl.innerHTML = tipos.map(function (t) {
+        return '<option value="' + crmEsc(t) + '">' + crmEsc(t) + "</option>";
+      }).join("");
+    }
+    if (canalEl) {
+      canalEl.innerHTML = canales.map(function (t) {
+        return '<option value="' + crmEsc(t) + '">' + crmEsc(t) + "</option>";
+      }).join("");
+    }
+  }
+
+  function segLoadContactos(empresaId, selected) {
+    var sel = document.getElementById("segContactoId");
+    if (!sel) return Promise.resolve();
+    sel.innerHTML = '<option value="">(sin contacto)</option>';
+    if (!empresaId) return Promise.resolve();
+    return crmApi("api/contactos.php?empresa_id=" + encodeURIComponent(empresaId)).then(function (d) {
+      (d.contactos || []).forEach(function (c) {
+        var opt = document.createElement("option");
+        opt.value = c.id;
+        opt.textContent = (c.nombre || "") + (c.apellido ? " " + c.apellido : "");
+        if (String(selected) === String(c.id)) opt.selected = true;
+        sel.appendChild(opt);
+      });
+    }).catch(function (e) { crmToast(e.message, true); });
+  }
+
+  window.crmAbrirSeguimiento = function (opts) {
+    opts = opts || {};
+    var modalEl = document.getElementById("modalSeguimiento");
+    if (!modalEl || typeof bootstrap === "undefined") {
+      crmToast("No se pudo abrir el seguimiento", true);
+      return;
+    }
+    segState.onDone = typeof opts.onDone === "function" ? opts.onDone : null;
+    segState.onSkip = typeof opts.onSkip === "function" ? opts.onSkip : null;
+    segState.bloquear = false;
+    document.getElementById("formSeguimiento").reset();
+    document.getElementById("segEmpresaId").value = opts.empresa_id || "";
+    document.getElementById("segOportunidadId").value = opts.oportunidad_id || "";
+    document.getElementById("segCotizacionId").value = opts.cotizacion_id || "";
+    document.getElementById("segTitulo").value = opts.titulo || "Seguimiento comercial";
+    document.getElementById("segDesc").value = opts.descripcion || "";
+    var wrapSug = document.getElementById("segSugerencias");
+    var btns = document.getElementById("segSugerenciasBtns");
+    var sugerencias = opts.sugerencias || [];
+    if (sugerencias.length) {
+      wrapSug.hidden = false;
+      btns.innerHTML = sugerencias.map(function (s) {
+        return '<button type="button" class="btn btn-sm btn-outline-primary" data-sug="1" data-fecha="' + crmEsc(s.fecha_programada) + '">' + crmEsc(s.etiqueta) + "</button>";
+      }).join("");
+      document.getElementById("segFecha").value = crmToDatetimeLocal(sugerencias[0].fecha_programada);
+    } else {
+      wrapSug.hidden = true;
+      btns.innerHTML = "";
+      var def = new Date();
+      def.setDate(def.getDate() + 1);
+      def.setHours(9, 0, 0, 0);
+      var iso = def.getFullYear() + "-" + String(def.getMonth() + 1).padStart(2, "0") + "-" + String(def.getDate()).padStart(2, "0") + "T09:00";
+      document.getElementById("segFecha").value = iso;
+    }
+    var alertEl = document.getElementById("segAlertPendiente");
+    var alertTxt = document.getElementById("segAlertPendienteTxt");
+    alertEl.hidden = true;
+    var submitBtn = document.querySelector("#formSeguimiento button[type=submit]");
+    if (submitBtn) submitBtn.disabled = false;
+
+    function showModal() {
+      bootstrap.Modal.getOrCreateInstance(modalEl).show();
+    }
+
+    segEnsureCatalog(function (cat) {
+      segFillCatalog(cat);
+      if (opts.tipo && document.getElementById("segTipo")) document.getElementById("segTipo").value = opts.tipo;
+      if (opts.canal && document.getElementById("segCanal")) document.getElementById("segCanal").value = opts.canal;
+      var loadPend = opts.cotizacion_id
+        ? crmApi("api/actividades.php?cotizacion_id=" + encodeURIComponent(opts.cotizacion_id) + "&estado=pendiente")
+        : Promise.resolve({ actividades: [] });
+      Promise.all([
+        segLoadContactos(opts.empresa_id, opts.contacto_id),
+        loadPend
+      ]).then(function (arr) {
+        var pend = ((arr[1] && arr[1].actividades) || [])[0];
+        if (pend) {
+          segState.bloquear = true;
+          alertEl.hidden = false;
+          alertTxt.textContent = "Ya hay un seguimiento pendiente" + (pend.fecha_programada ? " (" + pend.fecha_programada + ")" : "") + ". No se creará otro al reabrir la cotización.";
+          if (submitBtn) submitBtn.disabled = true;
+          if (pend.fecha_programada) document.getElementById("segFecha").value = crmToDatetimeLocal(pend.fecha_programada);
+          if (pend.titulo) document.getElementById("segTitulo").value = pend.titulo;
+        }
+        showModal();
+      }).catch(function () { showModal(); });
+    });
+  };
+
+  document.addEventListener("DOMContentLoaded", function () {
+    var formSeg = document.getElementById("formSeguimiento");
+    if (!formSeg) return;
+    var sugBox = document.getElementById("segSugerenciasBtns");
+    if (sugBox) {
+      sugBox.addEventListener("click", function (ev) {
+        var btn = ev.target.closest("[data-sug]");
+        if (!btn) return;
+        var fecha = btn.getAttribute("data-fecha");
+        if (fecha) document.getElementById("segFecha").value = crmToDatetimeLocal(fecha);
+      });
+    }
+    var skip = document.getElementById("btnSegSkip");
+    if (skip) {
+      skip.addEventListener("click", function () {
+        var modal = bootstrap.Modal.getInstance(document.getElementById("modalSeguimiento"));
+        if (modal) modal.hide();
+        if (segState.onSkip) segState.onSkip();
+        else if (segState.onDone) segState.onDone({ skipped: true });
+      });
+    }
+    formSeg.addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      if (segState.bloquear) {
+        crmToast("Ya existe un seguimiento pendiente");
+        return;
+      }
+      var body = crmForm("formSeguimiento");
+      var btn = formSeg.querySelector('button[type="submit"]');
+      var run = function () {
+        return crmApi("api/actividades.php", { method: "POST", body: body }).then(function (d) {
+          var modal = bootstrap.Modal.getInstance(document.getElementById("modalSeguimiento"));
+          if (modal) modal.hide();
+          crmToast("Seguimiento programado");
+          if (segState.onDone) segState.onDone(d);
+        }).catch(function (e) {
+          if (e.status === 409 && e.data && e.data.existente) {
+            crmToast("Ya hay un seguimiento pendiente para esta cotización", true);
+            var modal = bootstrap.Modal.getInstance(document.getElementById("modalSeguimiento"));
+            if (modal) modal.hide();
+            if (segState.onDone) segState.onDone({ existente: true, actividad: e.data.actividad });
+            return;
+          }
+          crmToast(e.message, true);
+          throw e;
+        });
+      };
+      if (window.crmBusyButton && btn) crmBusyButton(btn, run);
+      else run();
+    });
+  });
 
   document.addEventListener("click", function (ev) {
     if (ev.target && ev.target.id === "btnLogout") {

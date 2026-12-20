@@ -96,6 +96,58 @@ function crm_layout_start($title, $page, array $user)
 function crm_layout_end()
 {
     ?>
+    <div class="modal fade" id="modalSeguimiento" tabindex="-1">
+      <div class="modal-dialog">
+        <form class="modal-content" id="formSeguimiento">
+          <div class="modal-header">
+            <h5 class="modal-title" id="titSeguimiento">Programar seguimiento</h5>
+            <button class="btn-close" data-bs-dismiss="modal" type="button"></button>
+          </div>
+          <div class="modal-body row g-2">
+            <input type="hidden" name="empresa_id" id="segEmpresaId">
+            <input type="hidden" name="oportunidad_id" id="segOportunidadId">
+            <input type="hidden" name="cotizacion_id" id="segCotizacionId">
+            <div class="col-12" id="segAlertPendiente" hidden>
+              <div class="alert alert-info py-2 mb-0 small" id="segAlertPendienteTxt"></div>
+            </div>
+            <div class="col-12" id="segSugerencias" hidden>
+              <label class="form-label">Fechas sugeridas</label>
+              <div class="d-flex flex-wrap gap-2" id="segSugerenciasBtns"></div>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label">Fecha y hora</label>
+              <input class="form-control" type="datetime-local" name="fecha_programada" id="segFecha" required>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label">Tipo de actividad</label>
+              <select class="form-select" name="tipo" id="segTipo"></select>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label">Contacto relacionado</label>
+              <select class="form-select" name="contacto_id" id="segContactoId">
+                <option value="">(sin contacto)</option>
+              </select>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label">Canal de contacto</label>
+              <select class="form-select" name="canal" id="segCanal"></select>
+            </div>
+            <div class="col-12">
+              <label class="form-label">Próximo paso</label>
+              <input class="form-control" name="titulo" id="segTitulo" required placeholder="Ej: Llamar para confirmar recepción">
+            </div>
+            <div class="col-12">
+              <label class="form-label">Observaciones</label>
+              <textarea class="form-control" name="descripcion" id="segDesc" rows="2"></textarea>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button class="btn btn-outline-secondary" type="button" id="btnSegSkip">Ahora no</button>
+            <button class="btn" type="submit" style="background:#fec001;color:#05294B;font-weight:700">Guardar seguimiento</button>
+          </div>
+        </form>
+      </div>
+    </div>
     </main>
 </div>
 </body>

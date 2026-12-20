@@ -29,6 +29,7 @@ crm_layout_start($folioAsignado !== '' ? $folioAsignado : 'Nueva cotización', '
             <input class="form-check-input" type="checkbox" id="chkCosto">
             <span class="form-check-label small">Mostrar costo</span>
         </label>
+        <button class="btn btn-sm btn-outline-primary btn-programar-seg" type="button" id="btnProgramarSeg">Programar seguimiento</button>
         <?php if ($id) { ?>
         <a class="btn btn-sm btn-outline-primary" href="api/cotizacion_pdf.php?id=<?php echo (int) $id; ?>" target="_blank">PDF</a>
         <button class="btn btn-sm btn-outline-secondary" type="button" id="btnDuplicarCot">Duplicar</button>
@@ -442,7 +443,26 @@ document.getElementById("formCot").addEventListener("submit", function (ev) {
   var url = cotId ? "api/cotizaciones.php?id="+cotId : "api/cotizaciones.php";
   crmBusyButton(btn, function () {
     return crmApi(url, { method: method, body: body })
-      .then(function (d) { crmToast("Cotización "+d.cotizacion.folio+" guardada"); window.location.href = "cotizacion.php?id="+d.cotizacion.id; })
+      .then(function (d) {
+        crmToast("Cotización "+d.cotizacion.folio+" guardada");
+        cotId = d.cotizacion.id;
+        var ir = function () { window.location.href = "cotizacion.php?id="+d.cotizacion.id; };
+        if (d.pedir_seguimiento) {
+          crmAbrirSeguimiento({
+            empresa_id: d.cotizacion.empresa_id,
+            contacto_id: d.cotizacion.contacto_id,
+            oportunidad_id: d.cotizacion.oportunidad_id,
+            cotizacion_id: d.cotizacion.id,
+            sugerencias: d.sugerencias_seguimiento || [],
+            titulo: "Seguimiento " + (d.cotizacion.folio || ""),
+            descripcion: "Cotización enviada. Confirmar recepción y próximos pasos.",
+            onDone: ir,
+            onSkip: ir
+          });
+          return;
+        }
+        ir();
+      })
       .catch(function (e) { crmToast(e.message, true); throw e; });
   });
 });
@@ -473,6 +493,23 @@ if (btnFolio) {
         crmToast(d.message || ("Folio " + d.cotizacion.folio));
       })
       .catch(function (e) { crmToast(e.message, true); });
+  });
+}
+var btnSeg = document.getElementById("btnProgramarSeg");
+if (btnSeg) {
+  btnSeg.addEventListener("click", function () {
+    var empId = document.getElementById("selEmpresa").value;
+    if (!empId) {
+      crmToast("Seleccione una empresa", true);
+      return;
+    }
+    crmAbrirSeguimiento({
+      empresa_id: empId,
+      contacto_id: document.getElementById("selContacto").value,
+      oportunidad_id: document.getElementById("selOportunidad").value,
+      cotizacion_id: cotId || "",
+      titulo: "Seguimiento de cotización"
+    });
   });
 }
 var btnDup = document.getElementById("btnDuplicarCot");
